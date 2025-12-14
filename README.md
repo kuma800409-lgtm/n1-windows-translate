@@ -6,6 +6,16 @@ Real-time screen translation for Windows 10/11. Capture any region of your scree
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-lightgrey.svg)
 ![License](https://img.shields.io/badge/license-MIT-green.svg)
 
+## Demo
+
+![N1 Translate Demo](docs/demo.gif)
+
+**Quick Demo**: Run the demo script to test all components:
+```bash
+python demo.py        # Run component tests
+python demo.py --full # Run full interactive demo
+```
+
 ## Features
 
 - **Global Hotkey Activation**: Start/stop translation with customizable hotkeys
@@ -34,7 +44,7 @@ Real-time screen translation for Windows 10/11. Capture any region of your scree
 
 ```bash
 # Clone the repository
-git clone https://github.com/yourusername/n1-windows-translate.git
+git clone https://github.com/kuma800409-lgtm/n1-windows-translate.git
 cd n1-windows-translate
 
 # Create virtual environment (recommended)

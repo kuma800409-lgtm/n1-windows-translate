@@ -1,0 +1,36 @@
+# N1 Windows Translate - Python Dependencies
+# Install with: pip install -r requirements.txt
+
+# GUI Framework
+PyQt6>=6.4.0
+
+# Image Processing
+pillow>=10.0.0
+
+# Screen Capture
+mss>=9.0.0
+
+# OCR Engine
+pytesseract>=0.3.10
+
+# Global Hotkeys
+keyboard>=0.13.5
+
+# Translation Services
+deep-translator>=1.11.0
+
+# Configuration Management
+pydantic>=2.0.0
+pydantic-settings>=2.0.0
+
+# Optional: Windows OCR (Windows 10/11 only)
+# winrt-Windows.Media.Ocr>=2.0.0
+# winrt-Windows.Graphics.Imaging>=2.0.0
+# winrt-Windows.Storage.Streams>=2.0.0
+
+# Development Dependencies (optional)
+# pytest>=7.0.0
+# pytest-qt>=4.2.0
+# black>=23.0.0
+# ruff>=0.1.0
+# mypy>=1.0.0
