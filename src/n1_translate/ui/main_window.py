@@ -28,6 +28,7 @@ from n1_translate.services.translation import get_translation_manager
 from n1_translate.ui.region_selector import get_region_selector_manager
 from n1_translate.ui.settings_dialog import SettingsDialog
 from n1_translate.ui.translation_overlay import get_overlay_manager
+from n1_translate.utils.logger import get_logger
 
 
 def create_app_icon() -> QIcon:
@@ -63,18 +64,21 @@ class MainWindow(QMainWindow):
 
         self._is_translating = False
         self._current_region: Optional[Region] = None
+        self._debug_mode = False
 
         # Get managers
         self._hotkey_manager = get_app_hotkey_manager()
         self._engine = get_translation_engine()
         self._overlay_manager = get_overlay_manager()
         self._region_selector = get_region_selector_manager()
+        self._logger = get_logger()
 
         self._setup_window()
         self._setup_ui()
         self._setup_tray()
         self._setup_hotkeys()
         self._setup_engine_callbacks()
+        self._setup_logger_callback()
 
     def _setup_window(self):
         """Configure main window."""
@@ -151,11 +155,26 @@ class MainWindow(QMainWindow):
         self._settings_btn.clicked.connect(self._on_settings)
         btn_row2.addWidget(self._settings_btn)
 
-        self._hide_btn = QPushButton("Hide to Tray")
-        self._hide_btn.clicked.connect(self._hide_to_tray)
-        btn_row2.addWidget(self._hide_btn)
+        self._debug_btn = QPushButton("Debug Mode: OFF")
+        self._debug_btn.setToolTip("Enable debug mode to save captures and detailed logs")
+        self._debug_btn.clicked.connect(self._on_toggle_debug)
+        btn_row2.addWidget(self._debug_btn)
 
         controls_layout.addLayout(btn_row2)
+
+        # Button row 3
+        btn_row3 = QHBoxLayout()
+
+        self._hide_btn = QPushButton("Hide to Tray")
+        self._hide_btn.clicked.connect(self._hide_to_tray)
+        btn_row3.addWidget(self._hide_btn)
+
+        self._open_log_btn = QPushButton("Open Log File")
+        self._open_log_btn.setToolTip("Open the log file location")
+        self._open_log_btn.clicked.connect(self._on_open_log)
+        btn_row3.addWidget(self._open_log_btn)
+
+        controls_layout.addLayout(btn_row3)
 
         layout.addWidget(controls_group)
 
@@ -243,6 +262,24 @@ class MainWindow(QMainWindow):
             on_error=self._on_translation_error,
             on_status_change=self._on_engine_status_change,
         )
+
+    def _setup_logger_callback(self):
+        """Set up logger callback to display messages in UI."""
+        def log_callback(level: str, message: str):
+            # Use QTimer to safely update UI from any thread
+            QTimer.singleShot(0, lambda: self._on_log_message(level, message))
+
+        self._logger.set_ui_callback(log_callback)
+        self._log(f"Log file: {self._logger.get_log_file_path()}")
+
+    def _on_log_message(self, level: str, message: str):
+        """Handle log message from logger."""
+        if level in ("ERROR", "CRITICAL"):
+            self._log(f"[{level}] {message}")
+        elif level == "WARNING":
+            self._log(f"[WARN] {message}")
+        elif level == "INFO":
+            self._log(message)
 
     def _log(self, message: str):
         """Add message to activity log."""
@@ -362,6 +399,43 @@ class MainWindow(QMainWindow):
         # Re-register hotkeys with new settings
         self._hotkey_manager.unregister_all()
         self._hotkey_manager.register_all()
+
+    @pyqtSlot()
+    def _on_toggle_debug(self):
+        """Toggle debug mode."""
+        self._debug_mode = not self._debug_mode
+        self._logger.set_debug_mode(self._debug_mode)
+
+        if self._debug_mode:
+            self._debug_btn.setText("Debug Mode: ON")
+            self._debug_btn.setStyleSheet("background-color: #4CAF50; color: white;")
+            self._log("Debug mode enabled - captures will be saved")
+        else:
+            self._debug_btn.setText("Debug Mode: OFF")
+            self._debug_btn.setStyleSheet("")
+            self._log("Debug mode disabled")
+
+    @pyqtSlot()
+    def _on_open_log(self):
+        """Open the log file location."""
+        import os
+        import subprocess
+        import sys
+
+        log_path = self._logger.get_log_file_path()
+        log_dir = log_path.parent
+
+        self._log(f"Opening log directory: {log_dir}")
+
+        try:
+            if sys.platform == "win32":
+                os.startfile(log_dir)
+            elif sys.platform == "darwin":
+                subprocess.run(["open", str(log_dir)])
+            else:
+                subprocess.run(["xdg-open", str(log_dir)])
+        except Exception as e:
+            self._log(f"Failed to open log directory: {e}")
 
     def _hide_to_tray(self):
         """Hide window to system tray."""

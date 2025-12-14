@@ -2,12 +2,14 @@
 
 import subprocess
 import sys
+import time
 from abc import ABC, abstractmethod
 from typing import Optional
 
 from PIL import Image
 
 from n1_translate.config import TESSERACT_LANG_CODES, settings
+from n1_translate.utils.logger import get_logger
 
 
 class OCREngine(ABC):
@@ -43,11 +45,14 @@ class TesseractOCR(OCREngine):
     def __init__(self):
         self._tesseract_path: Optional[str] = None
         self._available: Optional[bool] = None
+        self._last_error: Optional[str] = None
+        self._logger = get_logger()
 
     def _get_tesseract_path(self) -> str:
         """Get the Tesseract executable path."""
         if self._tesseract_path is None:
             self._tesseract_path = settings.get_tesseract_path()
+            self._logger.ocr_debug(f"Tesseract path resolved to: {self._tesseract_path}")
         return self._tesseract_path
 
     def is_available(self) -> bool:
@@ -55,25 +60,47 @@ class TesseractOCR(OCREngine):
         if self._available is not None:
             return self._available
 
+        tesseract_path = self._get_tesseract_path()
+        self._logger.ocr_debug(f"Checking Tesseract availability at: {tesseract_path}")
+
         try:
             import pytesseract
 
-            pytesseract.pytesseract.tesseract_cmd = self._get_tesseract_path()
-            pytesseract.get_tesseract_version()
+            pytesseract.pytesseract.tesseract_cmd = tesseract_path
+            version = pytesseract.get_tesseract_version()
             self._available = True
-        except Exception:
+            self._logger.info(f"Tesseract OCR available (version {version})")
+        except Exception as e:
+            self._logger.ocr_debug(f"pytesseract check failed: {e}")
             # Try to check if tesseract is in PATH
             try:
                 result = subprocess.run(
                     ["tesseract", "--version"],
                     capture_output=True,
                     timeout=5,
+                    text=True,
                 )
-                self._available = result.returncode == 0
-            except Exception:
+                if result.returncode == 0:
+                    self._available = True
+                    self._logger.info("Tesseract OCR available via PATH")
+                else:
+                    self._available = False
+                    self._last_error = f"Tesseract returned error: {result.stderr}"
+                    self._logger.warning(f"Tesseract not available: {self._last_error}")
+            except FileNotFoundError:
                 self._available = False
+                self._last_error = "Tesseract not found in PATH or configured location"
+                self._logger.warning(self._last_error)
+            except Exception as e2:
+                self._available = False
+                self._last_error = f"Tesseract check failed: {e2}"
+                self._logger.warning(self._last_error)
 
         return self._available
+
+    def get_last_error(self) -> Optional[str]:
+        """Get the last error message."""
+        return self._last_error
 
     def recognize(self, image: Image.Image, language: str = "auto") -> str:
         """Perform OCR using Tesseract.
@@ -83,31 +110,64 @@ class TesseractOCR(OCREngine):
             language: Language code (will be converted to Tesseract format)
 
         Returns:
-            Recognized text
+            Recognized text (empty string on error)
         """
+        self._last_error = None
+        start_time = time.time()
+
         try:
             import pytesseract
 
-            pytesseract.pytesseract.tesseract_cmd = self._get_tesseract_path()
+            tesseract_path = self._get_tesseract_path()
+            pytesseract.pytesseract.tesseract_cmd = tesseract_path
 
             # Convert language code to Tesseract format
             if language == "auto":
-                # Use multiple languages for auto-detection
                 lang = settings.tesseract_lang
             else:
                 lang = TESSERACT_LANG_CODES.get(language, "eng")
+
+            self._logger.ocr_debug(f"Running OCR with lang={lang}, image size={image.size}")
+
+            # Save debug capture if enabled
+            logger = get_logger()
+            if logger.is_debug_mode():
+                save_path = logger.get_capture_save_path()
+                if save_path:
+                    timestamp = int(time.time() * 1000)
+                    capture_file = save_path / f"capture_{timestamp}.png"
+                    image.save(capture_file)
+                    self._logger.ocr_debug(f"Saved debug capture to: {capture_file}")
 
             # Perform OCR
             text = pytesseract.image_to_string(
                 image,
                 lang=lang,
-                config="--psm 6",  # Assume uniform block of text
+                config="--psm 6",
             )
 
-            return text.strip()
+            elapsed = (time.time() - start_time) * 1000
+            text = text.strip()
 
+            if text:
+                self._logger.ocr_debug(f"OCR completed in {elapsed:.0f}ms, found {len(text)} chars")
+            else:
+                self._logger.ocr_debug(f"OCR completed in {elapsed:.0f}ms, no text found")
+                self._last_error = "OCR returned empty result (no text detected in image)"
+
+            return text
+
+        except pytesseract.TesseractNotFoundError as e:
+            self._last_error = f"Tesseract not found: {e}"
+            self._logger.error(self._last_error)
+            return ""
+        except pytesseract.TesseractError as e:
+            self._last_error = f"Tesseract error: {e}"
+            self._logger.error(self._last_error)
+            return ""
         except Exception as e:
-            print(f"Tesseract OCR error: {e}")
+            self._last_error = f"OCR error: {type(e).__name__}: {e}"
+            self._logger.error(self._last_error)
             return ""
 
     def get_name(self) -> str:
@@ -221,24 +281,36 @@ class OCRManager:
     def __init__(self):
         self._engines: dict[str, OCREngine] = {}
         self._current_engine: Optional[OCREngine] = None
+        self._last_error: Optional[str] = None
+        self._logger = get_logger()
         self._initialize_engines()
 
     def _initialize_engines(self):
         """Initialize available OCR engines."""
+        self._logger.info("Initializing OCR engines...")
+
         # Register engines
         self._engines["tesseract"] = TesseractOCR()
         self._engines["windows"] = WindowsOCR()
 
         # Set current engine based on settings
         preferred = settings.ocr_engine
+        self._logger.ocr_debug(f"Preferred OCR engine: {preferred}")
+
         if preferred in self._engines and self._engines[preferred].is_available():
             self._current_engine = self._engines[preferred]
+            self._logger.info(f"Using OCR engine: {self._current_engine.get_name()}")
         else:
             # Fall back to first available engine
-            for engine in self._engines.values():
+            for _name, engine in self._engines.items():
                 if engine.is_available():
                     self._current_engine = engine
+                    self._logger.info(f"Fallback to OCR engine: {engine.get_name()}")
                     break
+
+        if self._current_engine is None:
+            self._last_error = "No OCR engine available. Please install Tesseract OCR."
+            self._logger.error(self._last_error)
 
     def get_available_engines(self) -> list[str]:
         """Get list of available OCR engine names."""
@@ -255,13 +327,23 @@ class OCRManager:
         """
         if engine_name in self._engines and self._engines[engine_name].is_available():
             self._current_engine = self._engines[engine_name]
+            self._logger.info(f"Switched to OCR engine: {self._current_engine.get_name()}")
             return True
+        self._logger.warning(f"Cannot switch to OCR engine: {engine_name} (not available)")
         return False
 
     def get_current_engine_name(self) -> Optional[str]:
         """Get the name of the current OCR engine."""
         if self._current_engine:
             return self._current_engine.get_name()
+        return None
+
+    def get_last_error(self) -> Optional[str]:
+        """Get the last error message from OCR operations."""
+        if self._last_error:
+            return self._last_error
+        if self._current_engine and hasattr(self._current_engine, "get_last_error"):
+            return self._current_engine.get_last_error()
         return None
 
     def recognize(self, image: Image.Image, language: str = "auto") -> str:
@@ -272,13 +354,24 @@ class OCRManager:
             language: Language code
 
         Returns:
-            Recognized text
+            Recognized text (empty string if no engine or error)
         """
+        self._last_error = None
+
         if self._current_engine is None:
-            print("No OCR engine available")
+            self._last_error = "No OCR engine available"
+            self._logger.error(self._last_error)
             return ""
 
-        return self._current_engine.recognize(image, language)
+        result = self._current_engine.recognize(image, language)
+
+        # Capture any error from the engine
+        if hasattr(self._current_engine, "get_last_error"):
+            engine_error = self._current_engine.get_last_error()
+            if engine_error:
+                self._last_error = engine_error
+
+        return result
 
 
 # Singleton instance
